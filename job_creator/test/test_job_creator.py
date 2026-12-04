@@ -2,6 +2,8 @@ import random
 from unittest import mock
 from unittest.mock import call
 
+from kubernetes.client import V1VolumeResourceRequirements
+
 from jobcreator.job_creator import (
     NGEM_SMB_SOURCE,
     JobCreator,
@@ -68,10 +70,10 @@ def test_setup_pvc(client):
     _setup_pvc(pvc_name, pv_name, namespace)
 
     client.V1ObjectMeta.assert_called_once_with(name=pvc_name)
-    client.V1ResourceRequirements.assert_called_once_with(requests={"storage": "1000Gi"})
+    client.V1VolumeResourceRequirements.assert_called_once_with(requests={"storage": "1000Gi"})
     client.V1PersistentVolumeClaimSpec.assert_called_once_with(
         access_modes=["ReadOnlyMany"],
-        resources=client.V1ResourceRequirements.return_value,
+        resources=client.V1VolumeResourceRequirements.return_value,
         volume_name=pv_name,
         storage_class_name="",
     )
@@ -84,6 +86,15 @@ def test_setup_pvc(client):
     client.CoreV1Api().create_namespaced_persistent_volume_claim.assert_called_once_with(
         namespace=namespace, body=client.V1PersistentVolumeClaim.return_value
     )
+
+
+@mock.patch("jobcreator.job_creator.client.CoreV1Api")
+def test_setup_pvc_builds_a_valid_volume_resource_request(core_api):
+    _setup_pvc("claim", "volume", "fia")
+
+    body = core_api.return_value.create_namespaced_persistent_volume_claim.call_args.kwargs["body"]
+    assert isinstance(body.spec.resources, V1VolumeResourceRequirements)
+    assert body.spec.resources.requests == {"storage": "1000Gi"}
 
 
 @mock.patch("jobcreator.job_creator.client")
