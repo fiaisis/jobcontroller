@@ -2,6 +2,8 @@ import random
 from unittest import mock
 from unittest.mock import call
 
+import pytest
+
 from jobcreator.job_creator import (
     NGEM_SMB_SOURCE,
     JobCreator,
@@ -229,6 +231,13 @@ def test_jobcreator_init(mock_load_kubernetes_config):
     mock_load_kubernetes_config.assert_called_once()
 
 
+@mock.patch("jobcreator.job_creator.load_kubernetes_config")
+@pytest.mark.parametrize(("dev_mode", "path"), [(False, "/fixtures"), (True, "fixtures")])
+def test_jobcreator_rejects_invalid_local_input_root(mock_load_kubernetes_config, dev_mode, path):
+    with pytest.raises(ValueError, match="LOCAL_INPUT_ROOT requires DEV_MODE and an absolute node path"):
+        JobCreator("", dev_mode, local_input_root=path)
+
+
 @mock.patch("jobcreator.job_creator._setup_manila_pv")
 @mock.patch("jobcreator.job_creator._setup_smb_pv")
 @mock.patch("jobcreator.job_creator._setup_pvc")
@@ -372,7 +381,8 @@ def test_jobcreator_spawn_job_dev_mode_true(
             name="job-watcher",
             image=f"ghcr.io/fiaisis/jobwatcher@sha256:{watcher_sha}",
             env=[
-                client.V1EnvVar(name="FIA_API_HOST", value=fia_api_host),
+                client.V1EnvVar(name="FIA_API", value=fia_api_host),
+                client.V1EnvVar(name="JOB_NAMESPACE", value=job_namespace),
                 client.V1EnvVar(name="FIA_API_API_KEY", value=fia_api_api_key),
                 client.V1EnvVar(name="MAX_TIME_TO_COMPLETE_JOB", value=str(max_time_to_complete_job)),
                 client.V1EnvVar(name="CONTAINER_NAME", value=job_name),
@@ -573,7 +583,8 @@ def test_jobcreator_spawn_job_dev_mode_true_imat(
             name="job-watcher",
             image=f"ghcr.io/fiaisis/jobwatcher@sha256:{watcher_sha}",
             env=[
-                client.V1EnvVar(name="FIA_API_HOST", value=fia_api_host),
+                client.V1EnvVar(name="FIA_API", value=fia_api_host),
+                client.V1EnvVar(name="JOB_NAMESPACE", value=job_namespace),
                 client.V1EnvVar(name="FIA_API_API_KEY", value=fia_api_api_key),
                 client.V1EnvVar(name="MAX_TIME_TO_COMPLETE_JOB", value=str(max_time_to_complete_job)),
                 client.V1EnvVar(name="CONTAINER_NAME", value=job_name),
@@ -769,7 +780,8 @@ def test_jobcreator_spawn_job_dev_mode_true_gem(
             name="job-watcher",
             image=f"ghcr.io/fiaisis/jobwatcher@sha256:{watcher_sha}",
             env=[
-                client.V1EnvVar(name="FIA_API_HOST", value=fia_api_host),
+                client.V1EnvVar(name="FIA_API", value=fia_api_host),
+                client.V1EnvVar(name="JOB_NAMESPACE", value=job_namespace),
                 client.V1EnvVar(name="FIA_API_API_KEY", value=fia_api_api_key),
                 client.V1EnvVar(name="MAX_TIME_TO_COMPLETE_JOB", value=str(max_time_to_complete_job)),
                 client.V1EnvVar(name="CONTAINER_NAME", value=job_name),
@@ -830,13 +842,15 @@ def test_jobcreator_spawn_job_dev_mode_true_gem(
 @mock.patch("jobcreator.job_creator._setup_ceph_pv")
 @mock.patch("jobcreator.job_creator.load_kubernetes_config")
 @mock.patch("jobcreator.job_creator.client")
-def test_jobcreator_spawn_job_dev_mode_false(
+@pytest.mark.parametrize("local_input_root", [None, "/fixtures"])
+def test_jobcreator_spawn_job_dev_mode(
     client,
     _,  # noqa: PT019
     setup_ceph_pv,
-    setup_smb_pv,
     setup_pvc,
+    setup_smb_pv,
     setup_manila_pv,
+    local_input_root,
 ):
     job_name = mock.MagicMock()
     script = mock.MagicMock()
@@ -851,7 +865,8 @@ def test_jobcreator_spawn_job_dev_mode_false(
     fia_api_host = mock.MagicMock()
     fia_api_api_key = mock.MagicMock()
     runner_sha = mock.MagicMock()
-    job_creator = JobCreator(mock.MagicMock(), True)
+    watcher_image = "jobcontroller-e2e-watcher:ci"
+    job_creator = JobCreator("", True, watcher_image=watcher_image, local_input_root=local_input_root)
     manila_share_id = mock.MagicMock()
     manila_share_access_id = mock.MagicMock()
     special_pvs = mock.MagicMock()
@@ -886,6 +901,18 @@ def test_jobcreator_spawn_job_dev_mode_false(
     assert client.V1PersistentVolumeClaimVolumeSource.call_count == 2  # noqa: PLR2004
 
     setup_ceph_pv.assert_not_called()
+    assert client.V1Container.call_args.kwargs["image"] == watcher_image
+    if local_input_root:
+        client.V1HostPathVolumeSource.assert_has_calls(
+            [
+                call(path="/fixtures/archive", type="DirectoryOrCreate"),
+                call(path="/fixtures/extras", type="DirectoryOrCreate"),
+            ],
+        )
+        setup_smb_pv.assert_not_called()
+        setup_manila_pv.assert_not_called()
+    else:
+        client.V1HostPathVolumeSource.assert_not_called()
 
 
 @mock.patch("jobcreator.job_creator._setup_pvc")

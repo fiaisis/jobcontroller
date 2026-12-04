@@ -56,6 +56,20 @@ def _setup_smb_pv(
     client.CoreV1Api().create_persistent_volume(archive_pv)
 
 
+def _setup_local_input_pv(pv_name: str, path: str) -> None:
+    """Provide a read-only input claim backed by a directory on a local development node."""
+    pv = client.V1PersistentVolume(
+        metadata=client.V1ObjectMeta(name=pv_name),
+        spec=client.V1PersistentVolumeSpec(
+            capacity={"storage": "1000Gi"},
+            access_modes=["ReadOnlyMany"],
+            host_path=client.V1HostPathVolumeSource(path=path, type="DirectoryOrCreate"),
+            persistent_volume_reclaim_policy="Retain",
+        ),
+    )
+    client.CoreV1Api().create_persistent_volume(pv)
+
+
 def _setup_pvc(pvc_name: str, pv_name: str, namespace: str, access_mode: str = "ReadOnlyMany") -> None:
     """
     Set up a PVC for the given pvc_name and pv_name in the given namespace
@@ -286,16 +300,23 @@ class JobCreator:
     This class is responsible for loading the kubernetes config and handling methods for creating new pods.
     """
 
-    def __init__(self, watcher_sha: str, dev_mode: bool) -> None:
+    def __init__(
+        self, watcher_sha: str, dev_mode: bool, *, watcher_image: str | None = None, local_input_root: str | None = None
+    ) -> None:
         """
         Takes the runner_sha and ensures that the kubernetes config is loaded before continuing.
         :param watcher_sha: str, The sha256 used for the watcher, often made by the watcher.D file in this repo's
         container folder
         :param dev_mode: bool, Whether the jobwatcher is launched in development mode
+        :param watcher_image: Optional full watcher image reference
+        :param local_input_root: Absolute node path containing archive and extras directories in dev mode
         :return: None
         """
         load_kubernetes_config()
-        self.watcher_sha = watcher_sha
+        if local_input_root and (not dev_mode or not local_input_root.startswith("/")):
+            raise ValueError("LOCAL_INPUT_ROOT requires DEV_MODE and an absolute node path")
+        self.watcher_image = watcher_image or f"ghcr.io/fiaisis/jobwatcher@sha256:{watcher_sha}"
+        self.local_input_root = local_input_root
         self.dev_mode = dev_mode
 
     def spawn_job(  # noqa: PLR0913, PLR0917
@@ -353,13 +374,16 @@ class JobCreator:
 
         # Setup Archive PV and PVC
         archive_pv_name = f"{job_name}-archive-pv-smb"
-        _setup_smb_pv(
-            archive_pv_name,
-            "archive-creds",
-            job_namespace,
-            "//isisdatar55.isis.cclrc.ac.uk/inst$/",
-            ["noserverino", "_netdev", "vers=2.1"],
-        )
+        if self.local_input_root:
+            _setup_local_input_pv(archive_pv_name, f"{self.local_input_root.rstrip('/')}/archive")
+        else:
+            _setup_smb_pv(
+                archive_pv_name,
+                "archive-creds",
+                job_namespace,
+                "//isisdatar55.isis.cclrc.ac.uk/inst$/",
+                ["noserverino", "_netdev", "vers=2.1"],
+            )
         pv_names.append(archive_pv_name)
 
         archive_pvc_name = f"{job_name}-archive-pvc"
@@ -367,14 +391,17 @@ class JobCreator:
         pvc_names.append(archive_pvc_name)
 
         # Setup Extras PV and PVC
-        pv_name = f"{job_name}-extras-pv"
-        extras_pv_name = _setup_manila_pv(
-            pv_name=pv_name,
-            read_only=True,
-            secret_namespace=job_namespace,
-            manila_share_id=manila_share_id,
-            manila_share_access_id=manila_share_access_id,
-        )
+        extras_pv_name = f"{job_name}-extras-pv"
+        if self.local_input_root:
+            _setup_local_input_pv(extras_pv_name, f"{self.local_input_root.rstrip('/')}/extras")
+        else:
+            extras_pv_name = _setup_manila_pv(
+                pv_name=extras_pv_name,
+                read_only=True,
+                secret_namespace=job_namespace,
+                manila_share_id=manila_share_id,
+                manila_share_access_id=manila_share_access_id,
+            )
         pv_names.append(extras_pv_name)
 
         extras_pvc_name = f"{job_name}-extras-pvc"
@@ -502,9 +529,10 @@ class JobCreator:
 
         watcher_container = client.V1Container(
             name="job-watcher",
-            image=f"ghcr.io/fiaisis/jobwatcher@sha256:{self.watcher_sha}",
+            image=self.watcher_image,
             env=[
-                client.V1EnvVar(name="FIA_API_HOST", value=fia_api_host),
+                client.V1EnvVar(name="FIA_API", value=fia_api_host),
+                client.V1EnvVar(name="JOB_NAMESPACE", value=job_namespace),
                 client.V1EnvVar(name="FIA_API_API_KEY", value=fia_api_api_key),
                 client.V1EnvVar(name="MAX_TIME_TO_COMPLETE_JOB", value=str(max_time_to_complete_job)),
                 client.V1EnvVar(name="CONTAINER_NAME", value=job_name),
