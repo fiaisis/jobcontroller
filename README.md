@@ -31,3 +31,23 @@ Push container image
 ```bash
 docker push ghcr.io/fiaisis/jobwatcher
 ```
+
+## End-to-end tests
+
+The **End-to-end tests** workflow runs both controller images from the checkout in a disposable
+kind cluster. A real RabbitMQ queue receives simple jobs, and an HTTP fixture records the
+watcher's FIA-API updates. The suite checks a successful runner, a failing runner, and
+per-job PV and PVC cleanup in both cases.
+
+To reproduce the workflow locally, use Docker, kind v0.31.0, kubectl, and Python 3 from the
+repository root:
+
+```sh
+kind create cluster --name jobcontroller-e2e --wait 120s
+bash e2e/setup.sh
+python3 e2e/run.py
+kind delete cluster --name jobcontroller-e2e
+```
+
+Use a fresh cluster for each run. The fixture uses fixed job IDs, and the cluster holds their
+Kubernetes objects and recorded status updates until teardown.

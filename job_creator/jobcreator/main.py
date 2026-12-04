@@ -36,8 +36,9 @@ if DEFAULT_RUNNER_SHA is None:
 DEFAULT_RUNNER = f"ghcr.io/fiaisis/mantid@sha256:{DEFAULT_RUNNER_SHA}"
 IMAGING_RUNNER_SHA: Any = os.environ.get("IMAGING_RUNNER_SHA", None)
 IMAGING_RUNNER = f"ghcr.io/fiaisis/mantidimaging@sha256:{IMAGING_RUNNER_SHA}"
-WATCHER_SHA = os.environ.get("WATCHER_SHA", None)
-if WATCHER_SHA is None:
+WATCHER_IMAGE = os.environ.get("WATCHER_IMAGE")
+WATCHER_SHA = os.environ.get("WATCHER_SHA")
+if WATCHER_SHA is None and not WATCHER_IMAGE:
     raise OSError("WATCHER_SHA not set in the environment, please add it.")
 FIA_API_HOST = os.environ.get("FIA_API", "fia-api-service.fia.svc.cluster.local:80")
 FIA_API_API_KEY = os.environ.get("FIA_API_API_KEY", "")
@@ -47,7 +48,12 @@ CONSUMER_USERNAME = os.environ.get("QUEUE_USER", "")
 CONSUMER_PASSWORD = os.environ.get("QUEUE_PASSWORD", "")
 REDUCE_USER_ID = os.environ.get("REDUCE_USER_ID", "")
 JOB_NAMESPACE = os.environ.get("JOB_NAMESPACE", "fia")
-JOB_CREATOR = JobCreator(dev_mode=DEV_MODE, watcher_sha=WATCHER_SHA)
+JOB_CREATOR = JobCreator(
+    dev_mode=DEV_MODE,
+    watcher_sha=WATCHER_SHA or "",
+    watcher_image=WATCHER_IMAGE,
+    local_input_root=os.environ.get("LOCAL_INPUT_ROOT"),
+)
 
 CEPH_CREDS_SECRET_NAME = os.environ.get("CEPH_CREDS_SECRET_NAME", "ceph-creds")
 CEPH_CREDS_SECRET_NAMESPACE = os.environ.get("CEPH_CREDS_SECRET_NAMESPACE", "fia")

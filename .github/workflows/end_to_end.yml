@@ -1,0 +1,42 @@
+name: End-to-end tests
+
+on:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  jobcontroller-e2e:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - name: Create Kubernetes cluster
+        uses: helm/kind-action@ef37e7f390d99f746eb8b610417061a60e82a6cc # v1.14.0
+        with:
+          version: v0.31.0
+          cluster_name: jobcontroller-e2e
+          wait: 120s
+      - name: Deploy dependencies and PR images
+        run: bash e2e/setup.sh
+      - name: Test job creation, status reporting, and cleanup
+        run: python3 e2e/run.py
+      - name: Collect failure diagnostics
+        if: failure()
+        run: |
+          mkdir -p e2e-diagnostics
+          kubectl get jobs,pods,pvc,events -o wide -n jobcontroller-e2e --context kind-jobcontroller-e2e > e2e-diagnostics/resources.txt || true
+          kubectl describe jobs,pods,pvc -n jobcontroller-e2e --context kind-jobcontroller-e2e > e2e-diagnostics/describe.txt || true
+          kubectl get pv -o yaml --context kind-jobcontroller-e2e > e2e-diagnostics/pvs.yaml || true
+          for pod in $(kubectl get pods -o name -n jobcontroller-e2e --context kind-jobcontroller-e2e); do
+            kubectl logs "$pod" --all-containers --prefix -n jobcontroller-e2e --context kind-jobcontroller-e2e > "e2e-diagnostics/${pod#pod/}.log" 2>&1 || true
+          done
+          kind export logs --name jobcontroller-e2e e2e-diagnostics/kind || true
+      - name: Upload failure diagnostics
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: jobcontroller-e2e-diagnostics
+          path: e2e-diagnostics

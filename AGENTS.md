@@ -133,7 +133,7 @@ job_watcher/                 JobWatcher subproject (independent Python package `
 
 container/                   Dockerfiles for `jobcreator` (`job_creator.Dockerfile`) and
                               `jobwatcher` (`job_watcher.Dockerfile`)
-.github/workflows/           CI/CD workflows: tests.yml, formatting_and_linting.yml,
+.github/workflows/           CI/CD workflows: tests.yml, end_to_end.yml, formatting_and_linting.yml,
                               build_and_push.yml, trivy.yml
 ```
 
@@ -161,9 +161,11 @@ This repository has **no root `pyproject.toml`**; instead, `job_creator/pyprojec
 | :--- | :--- | :--- |
 | `DEFAULT_RUNNER_SHA` | *(required — raises `OSError` if unset)* | `sha256` digest for `ghcr.io/fiaisis/mantid@sha256:...` |
 | `IMAGING_RUNNER_SHA` | `None` (falls back to `DEFAULT_RUNNER` if unset) | `sha256` digest for `ghcr.io/fiaisis/mantidimaging@sha256:...` (IMAT reconstructions only — nGEM runs use `DEFAULT_RUNNER`) |
-| `WATCHER_SHA` | *(required — raises `OSError` if unset)* | `sha256` digest for `ghcr.io/fiaisis/jobwatcher@sha256:...` sidecar |
+| `WATCHER_SHA` | *(required unless `WATCHER_IMAGE` is set)* | `sha256` digest for `ghcr.io/fiaisis/jobwatcher@sha256:...` sidecar |
+| `WATCHER_IMAGE` | unset | Optional full sidecar image reference, used by the end-to-end suite for the locally built image |
 | `DEV_MODE` | `"False"` | When truthy (not `"false"`), mounts a 100Gi `emptyDir` at `/output` instead of CephFS |
-| `FIA_API` | `fia-api-service.fia.svc.cluster.local:80` | Host:port for `FIA-API` (`POST /job/autoreduction`, passed to watcher as `FIA_API_HOST`) |
+| `LOCAL_INPUT_ROOT` | unset | Absolute node directory in dev mode containing local `archive` and `extras` inputs, mounted through per-job PVs and PVCs |
+| `FIA_API` | `fia-api-service.fia.svc.cluster.local:80` | Host:port for `FIA-API` (`POST /job/autoreduction`, passed to the watcher as `FIA_API`) |
 | `FIA_API_API_KEY` | `""` | Bearer token for `FIA-API` requests |
 | `QUEUE_HOST` | `""` | RabbitMQ hostname |
 | `INGRESS_QUEUE_NAME` | `""` | RabbitMQ queue consumed by `jobcreator` |
@@ -238,6 +240,10 @@ Do not assume any particular machine already has a conda env, kubectl context, o
    ```
 
 ### Running tests, linting & containers
+
+The `end_to_end.yml` workflow runs both components in kind with RabbitMQ and an FIA-API fixture.
+See [the root README](README.md#end-to-end-tests) for local reproduction.
+
 - **Unit tests, linting & type checking (from repo root, matching CI)**:
   ```shell
   conda run -n <env-name> pytest ./job_creator --random-order --random-order-bucket=global
