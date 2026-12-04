@@ -64,7 +64,7 @@ def _setup_pvc(pvc_name: str, pv_name: str, namespace: str, access_mode: str = "
     :param namespace: str, The namespace to create the pvc in
     """
     metadata = client.V1ObjectMeta(name=pvc_name)
-    resources = client.V1ResourceRequirements(requests={"storage": "1000Gi"})
+    resources = client.V1VolumeResourceRequirements(requests={"storage": "1000Gi"})
     spec = client.V1PersistentVolumeClaimSpec(
         access_modes=[access_mode],
         resources=resources,
