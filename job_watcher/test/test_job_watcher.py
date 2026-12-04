@@ -9,6 +9,9 @@ from unittest.mock import Mock, call, patch
 import pytest
 import requests
 from hypothesis import given, strategies
+from kubernetes.client import ApiClient, CoreV1Api, V1Job, V1ObjectMeta, V1Pod, V1PodStatus
+from kubernetes.client.rest import RESTResponse
+from urllib3 import HTTPResponse
 
 from jobwatcher.job_watcher import (
     JobWatcher,
@@ -295,12 +298,30 @@ def test_get_container_status_not_present(job_watcher_maker):
 
 
 @pytest.mark.usefixtures("job_watcher_maker")
-def test_check_for_job_complete_container_status_is_none(job_watcher_maker):
+@pytest.mark.parametrize("status", [None, V1PodStatus()])
+def test_check_for_job_complete_waits_for_container_status(job_watcher_maker, status):
     jw, _client, _find_pod_from_partial_name = job_watcher_maker
-    jw.get_container_status = mock.MagicMock(return_value=None)
+    jw.pod = V1Pod(status=status)
 
-    with pytest.raises(ValueError):  # noqa: PT011
-        jw.check_for_job_complete()
+    assert jw.check_for_job_complete() is False
+
+
+def test_check_for_pod_stalled_requires_creation_timestamp(job_watcher_maker):
+    jw, _client, _find_pod_from_partial_name = job_watcher_maker
+    jw.pod = V1Pod(metadata=V1ObjectMeta(name="test-pod", namespace="fia"))
+
+    with pytest.raises(ValueError, match="Pod is missing required metadata"):
+        jw.check_for_pod_stalled()
+
+
+def test_cleanup_requires_volume_annotation(job_watcher_maker):
+    jw, client, _find_pod_from_partial_name = job_watcher_maker
+    jw.job = V1Job(metadata=V1ObjectMeta(name="test-job"))
+
+    with pytest.raises(ValueError, match="Job is missing required 'pvs' annotation"):
+        jw.cleanup_job()
+
+    client.CoreV1Api.return_value.delete_persistent_volume.assert_not_called()
 
 
 @pytest.mark.usefixtures("job_watcher_maker")
@@ -646,7 +667,7 @@ def test_cleanup_job_where_job_is_none(job_watcher_maker):
     jw.job = None
 
     with pytest.raises(AttributeError):
-        jw._cleanup_job()
+        jw.cleanup_job()
 
 
 def test_find_latest_raised_error_and_stacktrace_from_reversed_logs():
@@ -907,27 +928,10 @@ def test_get_job_output_raises_json_decode_error_on_empty_logs() -> None:
 
 
 def test_get_job_output_bypasses_kubernetes_client_json_dict_corruption() -> None:
-    """
-    Regression test for a real production bug: kubernetes-client's ApiClient.deserialize()
-    unconditionally runs json.loads() on every response body regardless of the endpoint's
-    declared response type. read_namespaced_pod_log declares response type "str", but when a
-    job's last log line is itself valid JSON (as it is here), the buggy client parses it into a
-    dict and then stringifies that dict with str(), corrupting valid double-quoted JSON into an
-    invalid single-quoted Python dict repr, e.g.:
-        {'status': 'Successful', 'status_message': '', 'output_files': '/output', 'stacktrace': ''}
-    get_job_output must never depend on read_namespaced_pod_log's returned/deserialized value for
-    this reason -- it goes through _read_pod_logs, which reads the raw HTTPResponse bytes directly
-    (_preload_content=False) and therefore never sees this corruption.
-    """
-    v1_core = mock.MagicMock()
-    raw_json_log = b'{"status": "Successful", "status_message": "", "output_files": "/output", "stacktrace": ""}\n'
-    v1_core.read_namespaced_pod_log.return_value.data = raw_json_log
+    """Exercise the generated client with a raw log body that is itself valid JSON."""
+    raw_json_log = b'{"status": "Successful", "output_files": "/output"}\n'
+    response = RESTResponse(HTTPResponse(body=raw_json_log, status=HTTPStatus.OK))
+    with ApiClient() as api_client, mock.patch.object(api_client.rest_client, "request", return_value=response):
+        result = get_job_output(CoreV1Api(api_client), "pod", "ns", "container")
 
-    result = get_job_output(v1_core, "pod", "ns", "container")
-
-    assert result == {
-        "status": "Successful",
-        "status_message": "",
-        "output_files": "/output",
-        "stacktrace": "",
-    }
+    assert result == {"status": "Successful", "output_files": "/output"}

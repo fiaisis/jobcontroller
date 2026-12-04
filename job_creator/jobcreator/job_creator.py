@@ -5,7 +5,7 @@ Communicate to a kubernetes API to spawn a pod with the metadata passed by messa
 import os
 from typing import Any
 
-from kubernetes import client  # type: ignore[import-untyped]
+from kubernetes import client
 
 from jobcreator.utils import load_kubernetes_config, logger
 
@@ -513,11 +513,11 @@ class JobCreator:
             ],
         )
 
-        affinity = _generate_affinities(node_affinity_dict=affinity)
+        v1_affinity = _generate_affinities(node_affinity_dict=affinity)
         tolerations = _generate_tolerations_from_taints(taints)
 
         pod_spec = client.V1PodSpec(
-            affinity=affinity,
+            affinity=v1_affinity,
             service_account_name="jobwatcher",
             containers=[main_container, watcher_container],
             restart_policy="Never",

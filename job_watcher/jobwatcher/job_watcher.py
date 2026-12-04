@@ -7,44 +7,65 @@ import json
 import os
 import time
 from contextlib import suppress
+from dataclasses import dataclass
 from http import HTTPStatus
 from json import JSONDecodeError
 from time import sleep
-from typing import Any, Literal, cast
+from typing import TYPE_CHECKING, Any, Literal, cast
 
 import requests
-from kubernetes import client  # type: ignore[import-untyped]
-from kubernetes.client import V1ContainerStatus, V1Job, V1Pod  # type: ignore[import-untyped]
+from kubernetes import client
+from kubernetes.client import V1ContainerStatus, V1Job, V1Pod
 
 from jobwatcher.utils import logger
+
+if TYPE_CHECKING:
+    from urllib3 import HTTPResponse
 
 StateString = Literal["SUCCESSFUL", "UNSUCCESSFUL", "ERROR", "NOT_STARTED"]
 FIA_API_HOST = os.environ.get("FIA_API", "fia-api-service.fia.svc.cluster.local:80")
 FIA_API_API_KEY = os.environ.get("FIA_API_API_KEY")
 
 
+@dataclass(frozen=True)
+class PodMetadata:
+    """Required metadata for monitoring a pod."""
+
+    name: str
+    namespace: str
+    creation_timestamp: datetime.datetime
+
+
+def _pod_metadata(pod: V1Pod) -> PodMetadata:
+    """Validate the pod fields used to read logs and detect stalls."""
+    metadata = pod.metadata
+    if metadata is None or metadata.name is None or metadata.namespace is None or metadata.creation_timestamp is None:
+        raise ValueError("Pod is missing required metadata")
+    return PodMetadata(metadata.name, metadata.namespace, metadata.creation_timestamp)
+
+
+def _job_annotation(job: V1Job, key: str) -> str:
+    """Read an annotation that jobcreator sets when it creates the job."""
+    metadata = job.metadata
+    value = metadata.annotations.get(key) if metadata and metadata.annotations else None
+    if value is None:
+        raise ValueError(f"Job is missing required {key!r} annotation")
+    return value
+
+
 def _read_pod_logs(v1_core: client.CoreV1Api, **kwargs: Any) -> str:
     """
     Read a pod's logs, bypassing the kubernetes client's generic response deserialization.
 
-    kubernetes-client's ApiClient.deserialize() unconditionally attempts json.loads() on every
-    response body, regardless of the endpoint's declared response type. read_namespaced_pod_log's
-    response type is "str" (the raw log text), but the client mishandles it in two ways:
-      * If the log output happens to already be valid JSON (as it is for successful jobs here,
-        which print a JSON status blob as their last line), the client parses it into a dict and
-        then stringifies that dict with str(), silently corrupting double-quoted JSON into a
-        single-quoted Python dict repr that is no longer valid JSON.
-      * If the log output is not valid JSON, json.loads() raises, so the client falls back to
-        str(response.data) where response.data is still raw bytes, producing a Python bytes-repr
-        string (e.g. "b'...\\n...'") instead of the decoded text.
-    Using _preload_content=False returns the raw urllib3 HTTPResponse untouched, so we can decode
-    the exact bytes the server sent ourselves and avoid both corruption paths entirely.
+    Client deserialization can turn JSON logs into Python dict strings or bytes reprs.
+    With _preload_content=False, decode the HTTPResponse bytes directly to preserve the runner's text.
     :param v1_core: client.CoreV1Api, the core API client to read the pod log from
     :param kwargs: kwargs forwarded to read_namespaced_pod_log (name, namespace, container, etc.)
     :return: str, the raw pod log content, decoded as utf-8
     """
-    raw_response: Any = v1_core.read_namespaced_pod_log(_preload_content=False, **kwargs)
-    return cast("bytes", raw_response.data).decode("utf-8", errors="replace")
+    # The generated return annotation describes the default deserialized response.
+    response = cast("HTTPResponse", v1_core.read_namespaced_pod_log(_preload_content=False, **kwargs))
+    return response.data.decode("utf-8", errors="replace")
 
 
 def get_job_output(v1_core: client.CoreV1Api, pod_name: str, namespace: str, container_name: str) -> dict[str, Any]:
@@ -79,7 +100,7 @@ def clean_up_pvcs_for_job(job: V1Job, namespace: str) -> None:
     :return: None
     """
     v1 = client.CoreV1Api()
-    pvcs_to_delete_str = job.metadata.annotations["pvcs"]
+    pvcs_to_delete_str = _job_annotation(job, "pvcs")
     # Clean up the string and turn it into a list
     pvcs_to_delete = pvcs_to_delete_str.strip("][").split(", ")
     logger.info("Deleting pvcs: %s", pvcs_to_delete)
@@ -98,7 +119,7 @@ def clean_up_pvs_for_job(job: V1Job) -> None:
     :return: None
     """
     v1 = client.CoreV1Api()
-    pvs_to_delete_str = job.metadata.annotations["pvs"]
+    pvs_to_delete_str = _job_annotation(job, "pvs")
     # Clean up the string and turn it into a list
     pvs_to_delete = pvs_to_delete_str.strip("][").split(", ")
     logger.info("Deleting pvs: %s", pvs_to_delete)
@@ -120,7 +141,7 @@ def _find_pod_from_partial_name(partial_pod_name: str, namespace: str) -> V1Pod 
     v1 = client.CoreV1Api()
     pods_in_fia = v1.list_namespaced_pod(namespace=namespace)
     for pod in pods_in_fia.items:
-        if partial_pod_name in pod.metadata.name:
+        if pod.metadata is not None and pod.metadata.name is not None and partial_pod_name in pod.metadata.name:
             return pod
     return None
 
@@ -212,8 +233,9 @@ class JobWatcher:
             self.pod = _find_pod_from_partial_name(partial_pod_name, namespace=self.namespace)
             if self.pod is None:
                 raise ValueError(f"The pod could not be found using partial pod name: {partial_pod_name}")
-            logger.info("Pod found: %s", self.pod.metadata.name)
-            self.pod_name = self.pod.metadata.name
+            pod_metadata = _pod_metadata(self.pod)
+            logger.info("Pod found: %s", pod_metadata.name)
+            self.pod_name = pod_metadata.name
         else:
             if self.pod_name is None:
                 raise ValueError(
@@ -242,7 +264,7 @@ class JobWatcher:
         :return: Optional[V1ContainerStatus], The job's main container status
         """
         # Find container
-        if self.pod is not None:
+        if self.pod is not None and self.pod.status is not None and self.pod.status.container_statuses is not None:
             for container_status in self.pod.status.container_statuses:
                 if container_status.name == self.container_name:
                     return container_status
@@ -255,11 +277,10 @@ class JobWatcher:
         :return: bool, True if job complete, False if job not finished
         """
         container_status = self.get_container_status()
-        if container_status is None:
-            raise ValueError(f"Container not found: {self.container_name}")
-        if container_status.state.terminated is not None:
+        state = container_status.state if container_status is not None else None
+        if state is not None and state.terminated is not None:
             # Container has finished
-            if container_status.state.terminated.exit_code == 0:
+            if state.terminated.exit_code == 0:
                 # Job has succeeded
                 logger.info("Job has succeeded... processing success.")
                 self.process_job_success()
@@ -280,43 +301,45 @@ class JobWatcher:
         """
         if self.pod is None:
             raise AttributeError("Pod must be set in the JobWatcher before calling this function.")
+        pod_metadata = _pod_metadata(self.pod)
         v1_core = client.CoreV1Api()
         seconds_in_30_minutes = 60 * 30
         # If pod is younger than 30 minutes it can't be stalled for 30 minutes, if older, then check.
-        if (datetime.datetime.now(datetime.UTC) - self.pod.metadata.creation_timestamp) > datetime.timedelta(
+        if (datetime.datetime.now(datetime.UTC) - pod_metadata.creation_timestamp) > datetime.timedelta(
             seconds=seconds_in_30_minutes
         ):
             logs = _read_pod_logs(
                 v1_core,
-                name=self.pod.metadata.name,
-                namespace=self.pod.metadata.namespace,
+                name=pod_metadata.name,
+                namespace=pod_metadata.namespace,
                 timestamps=True,
                 tail_lines=1,
                 since_seconds=seconds_in_30_minutes,
                 container=self.container_name,
             )
             if logs == "":
-                logger.info("No new logs for pod %s in %s seconds", self.pod.metadata.name, seconds_in_30_minutes)
+                logger.info("No new logs for pod %s in %s seconds", pod_metadata.name, seconds_in_30_minutes)
                 return True
-        if (datetime.datetime.now(datetime.UTC) - self.pod.metadata.creation_timestamp) > datetime.timedelta(
+        if (datetime.datetime.now(datetime.UTC) - pod_metadata.creation_timestamp) > datetime.timedelta(
             seconds=self.max_time_to_complete
         ):
-            logger.info("Pod has timed out: %s", self.pod.metadata.name)
+            logger.info("Pod has timed out: %s", pod_metadata.name)
             return True
         return False
 
-    def _find_start_and_end_of_pod(self, pod: V1Pod) -> tuple[Any, Any | None]:
+    def _find_start_and_end_of_pod(self, pod: V1Pod) -> tuple[datetime.datetime | None, datetime.datetime | None]:
         """
         Find the start and end of the pod
         :param pod: V1Pod, the pod that the start and end of the pod is meant to be delayed
-        :return: Tuple[Any, Optional[Any]], The start datetime, and the optional end datetime if the pod has finished.
+        :return: Start and finish timestamps, when available.
         """
         v1_core = client.CoreV1Api()
-        pod = v1_core.read_namespaced_pod(pod.metadata.name, self.namespace)
-        start_time = pod.status.start_time
+        pod_metadata = _pod_metadata(pod)
+        refreshed_pod = v1_core.read_namespaced_pod(pod_metadata.name, self.namespace)
+        start_time = refreshed_pod.status.start_time if refreshed_pod.status is not None else None
         end_time = None
         container_status = self.get_container_status()
-        if container_status is not None and container_status.state.terminated:
+        if container_status is not None and container_status.state is not None and container_status.state.terminated:
             end_time = container_status.state.terminated.finished_at
         return start_time, end_time
 
@@ -328,11 +351,12 @@ class JobWatcher:
         """
         if self.pod is None:
             raise AttributeError("Pod must be set in the JobWatcher before calling this function.")
+        pod_metadata = _pod_metadata(self.pod)
         v1_core = client.CoreV1Api()
         raw_logs = _read_pod_logs(
             v1_core,
-            name=self.pod.metadata.name,
-            namespace=self.pod.metadata.namespace,
+            name=pod_metadata.name,
+            namespace=pod_metadata.namespace,
             tail_lines=50,
             container=self.container_name,
         )
@@ -379,8 +403,8 @@ class JobWatcher:
         if self.pod is None or self.job is None:
             raise AttributeError("Pod and job must be set in the JobWatcher before calling this function.")
         raised_error, stacktrace = self._find_latest_raised_error_and_stacktrace()
-        logger.info("Job %s has failed, with message: %s", self.job.metadata.name, raised_error)
-        job_id = int(self.job.metadata.annotations.get("job-id"))
+        logger.info("Job %s has failed, with message: %s", self.job_name, raised_error)
+        job_id = int(_job_annotation(self.job, "job-id"))
         start, end = self._find_start_and_end_of_pod(self.pod)
         self._update_job_status(job_id, "ERROR", raised_error, [], str(start), stacktrace, str(end))
 
@@ -391,17 +415,18 @@ class JobWatcher:
         """
         if self.job is None:
             raise AttributeError("Job must be set in the JobWatcher before calling this function.")
-        job_name = self.job.metadata.name
-        job_id = int(self.job.metadata.annotations.get("job-id"))
+        job_name = self.job_name
+        job_id = int(_job_annotation(self.job, "job-id"))
         if self.pod is None:
             raise AttributeError(
                 f"Pod name can't be None, {job_name} name and {self.namespace} "
                 f"namespace returned None when looking for a pod."
             )
+        pod_metadata = _pod_metadata(self.pod)
         v1_core = client.CoreV1Api()
         # Fetch the pod's logs and parse out the JSON status blob it printed as its last line
         try:
-            job_output = get_job_output(v1_core, self.pod.metadata.name, self.namespace, self.container_name)
+            job_output = get_job_output(v1_core, pod_metadata.name, self.namespace, self.container_name)
             logger.info("Job %s has been completed with output: %s", job_name, job_output)
         except JSONDecodeError as exception:
             logger.error("Last messages in job does not contain a JSON string or it could not be found.")
@@ -446,6 +471,6 @@ class JobWatcher:
         """
         if self.job is None:
             raise AttributeError("Job must be set in the JobWatcher before calling this function.")
-        logger.info("Starting cleanup of job %s", self.job.metadata.name)
+        logger.info("Starting cleanup of job %s", self.job_name)
         clean_up_pvs_for_job(self.job)
         clean_up_pvcs_for_job(self.job, self.namespace)
