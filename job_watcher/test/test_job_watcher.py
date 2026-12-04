@@ -928,7 +928,9 @@ def test_get_job_output_raises_json_decode_error_on_empty_logs() -> None:
 
 
 def test_get_job_output_bypasses_kubernetes_client_json_dict_corruption() -> None:
-    """Exercise the generated client with a raw log body that is itself valid JSON."""
+    """
+    Verify that the generated client preserves the runner's JSON when reading raw pod logs.
+    """
     raw_json_log = b'{"status": "Successful", "output_files": "/output"}\n'
     response = RESTResponse(HTTPResponse(body=raw_json_log, status=HTTPStatus.OK))
     with ApiClient() as api_client, mock.patch.object(api_client.rest_client, "request", return_value=response):

@@ -29,7 +29,9 @@ FIA_API_API_KEY = os.environ.get("FIA_API_API_KEY")
 
 @dataclass(frozen=True)
 class PodMetadata:
-    """Required metadata for monitoring a pod."""
+    """
+    Required metadata for monitoring a pod.
+    """
 
     name: str
     namespace: str
@@ -37,7 +39,12 @@ class PodMetadata:
 
 
 def _pod_metadata(pod: V1Pod) -> PodMetadata:
-    """Validate the pod fields used to read logs and detect stalls."""
+    """
+    Validate the pod fields used to read logs and detect stalls.
+    :param pod: V1Pod, the pod being monitored
+    :return: PodMetadata, the validated name, namespace and creation timestamp
+    :raises ValueError: if required pod metadata is missing
+    """
     metadata = pod.metadata
     if metadata is None or metadata.name is None or metadata.namespace is None or metadata.creation_timestamp is None:
         raise ValueError("Pod is missing required metadata")
@@ -45,7 +52,13 @@ def _pod_metadata(pod: V1Pod) -> PodMetadata:
 
 
 def _job_annotation(job: V1Job, key: str) -> str:
-    """Read an annotation that jobcreator sets when it creates the job."""
+    """
+    Read an annotation that jobcreator sets when it creates the job.
+    :param job: V1Job, the job being monitored
+    :param key: str, the required annotation name
+    :return: str, the annotation value
+    :raises ValueError: if the annotation is missing
+    """
     metadata = job.metadata
     value = metadata.annotations.get(key) if metadata and metadata.annotations else None
     if value is None:
@@ -61,7 +74,7 @@ def _read_pod_logs(v1_core: client.CoreV1Api, **kwargs: Any) -> str:
     With _preload_content=False, decode the HTTPResponse bytes directly to preserve the runner's text.
     :param v1_core: client.CoreV1Api, the core API client to read the pod log from
     :param kwargs: kwargs forwarded to read_namespaced_pod_log (name, namespace, container, etc.)
-    :return: str, the raw pod log content, decoded as utf-8
+    :return: str, the raw pod log content, decoded as UTF-8
     """
     # The generated return annotation describes the default deserialized response.
     response = cast("HTTPResponse", v1_core.read_namespaced_pod_log(_preload_content=False, **kwargs))
@@ -329,9 +342,9 @@ class JobWatcher:
 
     def _find_start_and_end_of_pod(self, pod: V1Pod) -> tuple[datetime.datetime | None, datetime.datetime | None]:
         """
-        Find the start and end of the pod
-        :param pod: V1Pod, the pod that the start and end of the pod is meant to be delayed
-        :return: Start and finish timestamps, when available.
+        Find the pod start time and the main container finish time.
+        :param pod: V1Pod, the pod being monitored
+        :return: tuple[datetime.datetime | None, datetime.datetime | None], the timestamps when available
         """
         v1_core = client.CoreV1Api()
         pod_metadata = _pod_metadata(pod)
