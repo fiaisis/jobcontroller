@@ -38,7 +38,7 @@ class PodMetadata:
     creation_timestamp: datetime.datetime
 
 
-def _pod_metadata(pod: V1Pod) -> PodMetadata:
+def _validate_pod_metadata(pod: V1Pod) -> PodMetadata:
     """
     Validate the pod fields used to read logs and detect stalls.
     :param pod: V1Pod, the pod being monitored
@@ -51,7 +51,7 @@ def _pod_metadata(pod: V1Pod) -> PodMetadata:
     return PodMetadata(metadata.name, metadata.namespace, metadata.creation_timestamp)
 
 
-def _job_annotation(job: V1Job, key: str) -> str:
+def _get_required_job_annotation(job: V1Job, key: str) -> str:
     """
     Read an annotation that jobcreator sets when it creates the job.
     :param job: V1Job, the job being monitored
@@ -113,7 +113,7 @@ def clean_up_pvcs_for_job(job: V1Job, namespace: str) -> None:
     :return: None
     """
     v1 = client.CoreV1Api()
-    pvcs_to_delete_str = _job_annotation(job, "pvcs")
+    pvcs_to_delete_str = _get_required_job_annotation(job, "pvcs")
     # Clean up the string and turn it into a list
     pvcs_to_delete = pvcs_to_delete_str.strip("][").split(", ")
     logger.info("Deleting pvcs: %s", pvcs_to_delete)
@@ -132,7 +132,7 @@ def clean_up_pvs_for_job(job: V1Job) -> None:
     :return: None
     """
     v1 = client.CoreV1Api()
-    pvs_to_delete_str = _job_annotation(job, "pvs")
+    pvs_to_delete_str = _get_required_job_annotation(job, "pvs")
     # Clean up the string and turn it into a list
     pvs_to_delete = pvs_to_delete_str.strip("][").split(", ")
     logger.info("Deleting pvs: %s", pvs_to_delete)
@@ -246,7 +246,7 @@ class JobWatcher:
             self.pod = _find_pod_from_partial_name(partial_pod_name, namespace=self.namespace)
             if self.pod is None:
                 raise ValueError(f"The pod could not be found using partial pod name: {partial_pod_name}")
-            pod_metadata = _pod_metadata(self.pod)
+            pod_metadata = _validate_pod_metadata(self.pod)
             logger.info("Pod found: %s", pod_metadata.name)
             self.pod_name = pod_metadata.name
         else:
@@ -314,7 +314,7 @@ class JobWatcher:
         """
         if self.pod is None:
             raise AttributeError("Pod must be set in the JobWatcher before calling this function.")
-        pod_metadata = _pod_metadata(self.pod)
+        pod_metadata = _validate_pod_metadata(self.pod)
         v1_core = client.CoreV1Api()
         seconds_in_30_minutes = 60 * 30
         # If pod is younger than 30 minutes it can't be stalled for 30 minutes, if older, then check.
@@ -347,7 +347,7 @@ class JobWatcher:
         :return: tuple[datetime.datetime | None, datetime.datetime | None], the timestamps when available
         """
         v1_core = client.CoreV1Api()
-        pod_metadata = _pod_metadata(pod)
+        pod_metadata = _validate_pod_metadata(pod)
         refreshed_pod = v1_core.read_namespaced_pod(pod_metadata.name, self.namespace)
         start_time = refreshed_pod.status.start_time if refreshed_pod.status is not None else None
         end_time = None
@@ -364,7 +364,7 @@ class JobWatcher:
         """
         if self.pod is None:
             raise AttributeError("Pod must be set in the JobWatcher before calling this function.")
-        pod_metadata = _pod_metadata(self.pod)
+        pod_metadata = _validate_pod_metadata(self.pod)
         v1_core = client.CoreV1Api()
         raw_logs = _read_pod_logs(
             v1_core,
@@ -417,7 +417,7 @@ class JobWatcher:
             raise AttributeError("Pod and job must be set in the JobWatcher before calling this function.")
         raised_error, stacktrace = self._find_latest_raised_error_and_stacktrace()
         logger.info("Job %s has failed, with message: %s", self.job_name, raised_error)
-        job_id = int(_job_annotation(self.job, "job-id"))
+        job_id = int(_get_required_job_annotation(self.job, "job-id"))
         start, end = self._find_start_and_end_of_pod(self.pod)
         self._update_job_status(job_id, "ERROR", raised_error, [], str(start), stacktrace, str(end))
 
@@ -429,13 +429,13 @@ class JobWatcher:
         if self.job is None:
             raise AttributeError("Job must be set in the JobWatcher before calling this function.")
         job_name = self.job_name
-        job_id = int(_job_annotation(self.job, "job-id"))
+        job_id = int(_get_required_job_annotation(self.job, "job-id"))
         if self.pod is None:
             raise AttributeError(
                 f"Pod name can't be None, {job_name} name and {self.namespace} "
                 f"namespace returned None when looking for a pod."
             )
-        pod_metadata = _pod_metadata(self.pod)
+        pod_metadata = _validate_pod_metadata(self.pod)
         v1_core = client.CoreV1Api()
         # Fetch the pod's logs and parse out the JSON status blob it printed as its last line
         try:
