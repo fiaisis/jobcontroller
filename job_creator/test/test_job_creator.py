@@ -847,8 +847,8 @@ def test_jobcreator_spawn_job_dev_mode(
     client,
     _,  # noqa: PT019
     setup_ceph_pv,
-    setup_smb_pv,
     setup_pvc,
+    setup_smb_pv,
     setup_manila_pv,
     local_input_root,
 ):
