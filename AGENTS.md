@@ -189,7 +189,7 @@ This repository has **no root `pyproject.toml`**; instead, `job_creator/pyprojec
 ### Pod log parsing & instrument special cases
 - **Raw pod log reading (`_read_pod_logs`)**: `jobwatcher` calls
   `v1_core.read_namespaced_pod_log(_preload_content=False, ...)` and decodes UTF-8 bytes directly so
-  the Kubernetes client's deserialization does not convert JSON log lines into single-quoted
+  `kubernetes-client`'s `ApiClient.deserialize()` does not corrupt JSON log lines into single-quoted
   Python `dict` reprs or `b'...'` byte-repr strings. Preserve this pattern when touching log
   handling.
 - **nGEM, IMAT & GEM special handling in `jobcreator`**: the run kind is resolved by
