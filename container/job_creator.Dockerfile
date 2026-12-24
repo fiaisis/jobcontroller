@@ -25,14 +25,11 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     HOME=/tmp \
     PATH="/opt/venv/bin:${PATH}"
 
-RUN groupadd --gid 10001 app \
-    && useradd --uid 10001 --gid app --no-create-home --home-dir /tmp --shell /sbin/nologin app
-
 WORKDIR /app
 
 COPY --from=builder /opt/venv /opt/venv
 
-USER 10001:10001
-
+# NOTE: jobcreator currently runs as root because it creates output directories
+# (mkdir) on CephFS (/ceph), where existing directories are 0755 root:root.
 CMD ["jobcreator"]
 
