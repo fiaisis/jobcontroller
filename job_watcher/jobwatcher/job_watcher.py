@@ -13,8 +13,8 @@ from time import sleep
 from typing import Any, Literal, cast
 
 import requests
-from kubernetes import client  # type: ignore[import-untyped]
-from kubernetes.client import V1ContainerStatus, V1Job, V1Pod  # type: ignore[import-untyped]
+from kubernetes import client
+from kubernetes.client import V1ContainerStatus, V1Job, V1Pod
 
 from jobwatcher.utils import logger
 
@@ -121,7 +121,7 @@ def _find_pod_from_partial_name(partial_pod_name: str, namespace: str) -> V1Pod 
     pods_in_fia = v1.list_namespaced_pod(namespace=namespace)
     for pod in pods_in_fia.items:
         if partial_pod_name in pod.metadata.name:
-            return pod
+            return cast("V1Pod", pod)
     return None
 
 
@@ -245,7 +245,7 @@ class JobWatcher:
         if self.pod is not None:
             for container_status in self.pod.status.container_statuses:
                 if container_status.name == self.container_name:
-                    return container_status
+                    return cast("V1ContainerStatus", container_status)
         return None
 
     def check_for_job_complete(self) -> bool:
@@ -312,8 +312,8 @@ class JobWatcher:
         :return: Tuple[Any, Optional[Any]], The start datetime, and the optional end datetime if the pod has finished.
         """
         v1_core = client.CoreV1Api()
-        pod = v1_core.read_namespaced_pod(pod.metadata.name, self.namespace)
-        start_time = pod.status.start_time
+        updated_pod = v1_core.read_namespaced_pod(pod.metadata.name, self.namespace)
+        start_time = updated_pod.status.start_time
         end_time = None
         container_status = self.get_container_status()
         if container_status is not None and container_status.state.terminated:
@@ -400,6 +400,7 @@ class JobWatcher:
             )
         v1_core = client.CoreV1Api()
         # Fetch the pod's logs and parse out the JSON status blob it printed as its last line
+        job_output: dict[str, Any]
         try:
             job_output = get_job_output(v1_core, self.pod.metadata.name, self.namespace, self.container_name)
             logger.info("Job %s has been completed with output: %s", job_name, job_output)

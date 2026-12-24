@@ -337,7 +337,7 @@ def process_message(message: dict[str, Any]) -> None:
             logger.info("Processing autoreduction message")
             process_autoreduction_message(message)
         case _:
-            logger.warn("message type not recognised, not starting job. Message: ", message)
+            logger.warning("message type not recognised, not starting job. Message: %s", message)
 
 
 def write_readiness_probe_file() -> None:

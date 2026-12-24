@@ -104,8 +104,8 @@ that data interactively:
 - **requests**: HTTP client used by `jobcreator` and `jobwatcher` to talk to `FIA-API` and GHCR.
 - **pytest** (+ `pytest-cov`, `pytest-random-order`, and `hypothesis` in `job_watcher`): Unit testing.
 - **ruff**: Linting and formatting (`line-length = 120`, rules in both `pyproject.toml` files).
-- **mypy**: Static type checking (`mypy --strict job_creator/jobcreator` and
-  `mypy --strict job_watcher/jobwatcher`).
+- **ty**: Static type checking (`ty check --project job_creator job_creator/jobcreator` and
+  `ty check --project job_watcher job_watcher/jobwatcher`).
 - **Docker**: Two Dockerfiles (`container/job_creator.Dockerfile` and
   `container/job_watcher.Dockerfile`).
 
@@ -146,11 +146,11 @@ This repository has **no root `pyproject.toml`**; instead, `job_creator/pyprojec
 
 - Runtime dependencies and optional extras (`formatting`, `test`, `all`) are pinned with `==` in
   both files — keep new dependencies pinned the same way, and if you upgrade a shared tool (`ruff`,
-  `mypy`, `pytest`, `kubernetes`), keep both `pyproject.toml` files aligned.
+  `ty`, `pytest`, `kubernetes`), keep both `pyproject.toml` files aligned.
 - `requires-python` in each `pyproject.toml` defines the minimum supported Python version; check it
   and `.github/workflows/` before creating a local environment.
-- CI runs `mypy --strict job_creator/jobcreator` and `mypy --strict job_watcher/jobwatcher` from the
-  repository root.
+- CI runs `ty check --project job_creator job_creator/jobcreator` and
+  `ty check --project job_watcher job_watcher/jobwatcher` from the repository root.
 
 ---
 
@@ -244,8 +244,8 @@ Do not assume any particular machine already has a conda env, kubectl context, o
   conda run -n <env-name> pytest ./job_watcher --random-order --random-order-bucket=global
   conda run -n <env-name> ruff check .
   conda run -n <env-name> ruff format --check .
-  conda run -n <env-name> mypy --strict job_creator/jobcreator
-  conda run -n <env-name> mypy --strict job_watcher/jobwatcher
+  conda run -n <env-name> ty check --project job_creator job_creator/jobcreator
+  conda run -n <env-name> ty check --project job_watcher job_watcher/jobwatcher
   ```
 - **Docker builds** (from repo root, per `README.md`):
   ```shell
@@ -304,7 +304,7 @@ logs (#466)`. This has two practical consequences:
 
 Only run tests, linters, and type checkers when they are **relevant to the files you actually
 changed** — if a change only touches documentation (e.g. `.md` files), skip `pytest`, `ruff`, and
-`mypy`. When you do change Python code, dependency manifests, or configuration, before considering
+`ty`. When you do change Python code, dependency manifests, or configuration, before considering
 the change complete:
 1. **Add or update unit tests** in `job_creator/test/` or `job_watcher/test/` (whichever subproject
    you changed) for any new or changed behavior.
@@ -313,7 +313,8 @@ the change complete:
    subproject — this appears to be stale/inert CI config rather than a real integration suite to
    extend; don't assume a DB-backed integration test suite exists unless you find one.)*
 2. **Run the linter and type checker** for both subprojects (`ruff check .`, `ruff format .`,
-   `mypy --strict job_creator/jobcreator`, `mypy --strict job_watcher/jobwatcher`) and fix
+   `ty check --project job_creator job_creator/jobcreator`,
+   `ty check --project job_watcher job_watcher/jobwatcher`) and fix
    everything reported.
 3. **Run both unit test suites with coverage** and confirm coverage has not regressed compared to
    `main` (CI uploads results to Codecov separately for `jobcreator` and `jobwatcher`; locally, add
@@ -332,7 +333,7 @@ the change complete:
    conda run -n <env-name> mypy --strict job_watcher/jobwatcher
    ```
    Note: the CI workflow (`.github/workflows/formatting_and_linting.yml`) also runs `ruff format .`,
-   `ruff check --fix`, and `mypy --strict` on both packages on push and auto-commits any fixes back
+   `ruff check --fix`, and `ty check` on both packages on push and auto-commits any fixes back
    to the branch as `"Formatting and linting commit"`.
 2. **PR title**: a clear, concise description in normal grammar/sentence case (e.g. `Enlarge IMAT
    memory`, `Fix jobwatcher failing to parse JSON job output from pod logs`). Do not use
@@ -360,7 +361,7 @@ Dependabot creates daily PRs grouped as `jobcreator-python-packages` (`/job_crea
 3. **Validate**:
    - Python/dependency changes: `gh pr checkout <number>`, install updated dependencies in the
      affected package (`pip install "./job_creator[all]" "./job_watcher[all]"`), and run both test
-     suites, `ruff`, and `mypy --strict` as in the PR process above.
+     suites, `ruff`, and `ty check` as in the PR process above.
    - Docker/Action changes: verify CI checks pass with `gh pr checks <number>`.
 4. **Approve and merge** once validation passes:
    ```shell

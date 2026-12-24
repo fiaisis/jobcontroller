@@ -6,7 +6,7 @@ import json
 import time
 from collections.abc import Callable
 
-from pika import BlockingConnection, ConnectionParameters, PlainCredentials  # type: ignore[import-untyped]
+from pika import BlockingConnection, ConnectionParameters, PlainCredentials
 
 from jobcreator.utils import logger
 
@@ -40,18 +40,18 @@ class QueueConsumer:
         :return: None
         """
         self.connection = BlockingConnection(self.connection_parameters)
-        self.channel = self.connection.channel()  # type: ignore[attr-defined]
-        self.channel.exchange_declare(  # type: ignore[attr-defined]
+        self.channel = self.connection.channel()
+        self.channel.exchange_declare(
             self.queue_name,
             exchange_type="direct",
             durable=True,
         )
-        self.channel.queue_declare(  # type: ignore[attr-defined]
+        self.channel.queue_declare(
             self.queue_name,
             durable=True,
             arguments={"x-queue-type": "quorum"},
         )
-        self.channel.queue_bind(self.queue_name, self.queue_name, routing_key="")  # type: ignore[attr-defined]
+        self.channel.queue_bind(self.queue_name, self.queue_name, routing_key="")
 
     def _message_handler(self, msg: str) -> None:
         """
@@ -73,18 +73,22 @@ class QueueConsumer:
         :param run_once: Should this only run once or run until there is a raised exception or interrupt.
         :return: None
         """
+        if self.channel is None:
+            raise RuntimeError("Channel is not initialized")
         run = True
         while run:
             if run_once:
                 run = False
             callback_func()
-            for header, _, body in self.channel.consume(  # type: ignore[attr-defined]
+            for header, _, body in self.channel.consume(
                 self.queue_name,
                 inactivity_timeout=5,
             ):
+                if header is None or body is None or header.delivery_tag is None:
+                    break
                 try:
                     self._message_handler(body.decode())
-                    self.channel.basic_ack(header.delivery_tag)  # type: ignore[attr-defined]
+                    self.channel.basic_ack(header.delivery_tag)
                 except AttributeError:
                     # If the message frame or body is missing attributes required e.g. the delivery tag
                     pass

@@ -18,7 +18,7 @@ jobcreator = "jobcreator.main:main"
 formatting = [
     "toml==0.10.2",
     "ruff==0.17.1",
-    "mypy==2.4.0",
+    "ty==1.5.0",
     "pytest==9.1.1",
     "types-requests==2.33.0.20261006",
 ]
@@ -72,13 +72,27 @@ select = [
     "FLY",   # flynt - prefer f string over .format
     "PERF",  # Perflint - Flag performance antipatterns
     "RUF",   # Ruff specific rules
+    "ANN",   # flake8-annotations - Enforce type annotations
 ]
 ignore = [
     "S101",    # flake8-bandit - Use of assert (all over pytest tests)
     "ISC001",  # Conflicts with the formatter
     "COM812",  # Conflicts with the formatter
     "PLR0915", # Won't behave itself when adding to noqa
+    "ANN401",  # Allow explicit typing.Any (matches mypy --strict)
 ]
+
+[tool.ruff.lint.per-file-ignores]
+"test/**" = ["ANN"]
 
 [tool.ruff.lint.pylint]
 max-args = 10
+
+[tool.ty.rules]
+blanket-ignore-comment = "error"
+missing-type-argument = "error"
+unsound-assignment = "error"
+unsound-return = "error"
+
+[tool.ty.analysis]
+strict-equality-semantics = true
