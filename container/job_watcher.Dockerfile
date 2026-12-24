@@ -1,9 +1,38 @@
-FROM python:3.14
+# syntax=docker/dockerfile:1
 
-WORKDIR /jobwatcher
+FROM python:3.14-slim@sha256:6d1ef73b35eb9aa9e2e268517bc82e2e8ec7a74dbac397b46c70b020331084d0 AS builder
 
-# Install job watcher
-COPY ./job_watcher /jobwatcher
-RUN python -m pip install --no-cache-dir .
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    PIP_DISABLE_PIP_VERSION_CHECK=1
+
+WORKDIR /build
+
+COPY ./job_watcher/pyproject.toml ./job_watcher/README.md ./
+COPY ./job_watcher/jobwatcher ./jobwatcher
+
+# Install into a self-contained venv without pip so the runtime stage can copy
+# a single isolated directory with no pip/build tooling left behind.
+RUN python -m venv --without-pip /opt/venv \
+    && python -m pip --python /opt/venv/bin/python install --no-cache-dir .
+
+FROM python:3.14-slim@sha256:6d1ef73b35eb9aa9e2e268517bc82e2e8ec7a74dbac397b46c70b020331084d0 AS runtime
+
+LABEL org.opencontainers.image.source="https://github.com/fiaisis/jobcontroller"
+
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    HOME=/tmp \
+    PATH="/opt/venv/bin:${PATH}"
+
+RUN groupadd --gid 10001 app \
+    && useradd --uid 10001 --gid app --no-create-home --home-dir /tmp --shell /sbin/nologin app
+
+WORKDIR /app
+
+COPY --from=builder /opt/venv /opt/venv
+
+USER 10001:10001
 
 CMD ["jobwatcher"]
+
