@@ -5,10 +5,14 @@ The module is aimed to consume from a station on Memphis using the create_statio
 import json
 import time
 from collections.abc import Callable
+from typing import TYPE_CHECKING
 
 from pika import BlockingConnection, ConnectionParameters, PlainCredentials
 
 from jobcreator.utils import logger
+
+if TYPE_CHECKING:
+    from pika.adapters.blocking_connection import BlockingChannel
 
 
 class QueueConsumer:
@@ -30,8 +34,8 @@ class QueueConsumer:
         self.queue_name = queue_name
         credentials = PlainCredentials(username=username, password=password)
         self.connection_parameters = ConnectionParameters(queue_host, 5672, credentials=credentials)
-        self.connection = None
-        self.channel = None
+        self.connection: BlockingConnection
+        self.channel: BlockingChannel
         self.connect_to_broker()
 
     def connect_to_broker(self) -> None:
@@ -73,8 +77,6 @@ class QueueConsumer:
         :param run_once: Should this only run once or run until there is a raised exception or interrupt.
         :return: None
         """
-        if self.channel is None:
-            raise RuntimeError("Channel is not initialized")
         run = True
         while run:
             if run_once:
