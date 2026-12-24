@@ -4,7 +4,7 @@ Contains the functions for acquiring a script for the job workflow
 
 import time
 from http import HTTPStatus
-from typing import Any
+from typing import Any, cast
 
 import requests
 
@@ -43,5 +43,6 @@ def post_autoreduction_job(
             retry_attempt += 1
             time.sleep(3 + retry_attempt)
             continue
-        return response.json().get("script"), response.json()["job_id"]
+        data = response.json()
+        return cast("str", data.get("script")), cast("int", data["job_id"])
     raise RuntimeError("Failed to acquire autoreduction script")

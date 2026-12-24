@@ -54,7 +54,7 @@ jobs:
           git commit -m "Formatting and linting commit" || true
           git push
 
-      - name: Run mypy
+      - name: Run ty
         run: |
-          mypy --strict job_creator/jobcreator
-          mypy --strict job_watcher/jobwatcher
+          ty check --project job_creator job_creator/jobcreator
+          ty check --project job_watcher job_watcher/jobwatcher

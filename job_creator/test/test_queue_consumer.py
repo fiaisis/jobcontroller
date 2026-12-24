@@ -107,3 +107,16 @@ def test_start_consumer_will_handle_exceptions_as_warnings(setup_queue_consumer)
         quc.start_consuming(mock.MagicMock(), run_once=True)
 
     logger.warning.assert_called_once_with("Problem processing message: %s", body)
+
+
+def test_start_consuming_breaks_on_inactivity_timeout(setup_queue_consumer):
+    quc, _, _ = setup_queue_consumer
+    quc._message_handler = mock.MagicMock()
+    quc.channel.consume.return_value = [(None, None, None)]
+    callback = mock.MagicMock()
+
+    quc.start_consuming(callback, run_once=True)
+
+    callback.assert_called_once_with()
+    quc._message_handler.assert_not_called()
+    quc.channel.basic_ack.assert_not_called()
